@@ -40,7 +40,8 @@ repo-context [path] [--out ONBOARDING.md] [--max-depth 3] [--max-files 4000]
 | `--out`, `-o` | `ONBOARDING.md` | Output file path |
 | `--max-depth` | `3` | Depth for architecture map |
 | `--max-files` | `4000` | Max files to scan |
-| `--help` | - | Show help |
+| `--help`, `-h` | - | Show help |
+| `--version`, `-v` | - | Show version |
 
 ## Example output
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { generateOnboarding } from "../src/index.js";
@@ -36,7 +37,8 @@ async function main() {
     return;
   }
   if (args.version) {
-    console.log("0.1.0");
+    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+    console.log(pkg.version);
     return;
   }
   const dir = resolve(process.cwd(), args.dir);

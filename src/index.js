@@ -4,7 +4,7 @@ import { basename, join, relative, resolve } from "node:path";
 const IGNORE_DIRS = new Set([
   ".git", "node_modules", ".next", "dist", "build", "out", "coverage", ".turbo",
   ".cache", ".venv", "venv", "__pycache__", ".pytest_cache", ".idea", ".vscode",
-  "target", "bin", "obj"
+  "target", "obj"
 ]);
 const IGNORE_FILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"]);
 const KEY_FILES = [
@@ -35,7 +35,7 @@ async function scanRepo(root, maxDepth, maxFiles) {
       const full = join(current, ent.name);
       const rel = relative(root, full).split("\\").join("/");
       if (ent.isDirectory()) {
-        if (IGNORE_DIRS.has(ent.name) || ent.name.startsWith(".git")) continue;
+        if (IGNORE_DIRS.has(ent.name) || ent.name === ".git") continue;
         dirs++;
         if (depth < maxDepth) await walk(full, depth + 1);
       } else if (ent.isFile()) {
@@ -70,7 +70,10 @@ async function collectSignals(root, files) {
     const lines = text.split(/\r?\n/);
     lines.forEach((line, i) => {
       const m = line.match(/(?:\/\/|#|<!--|\*|\/\*)\s*(TODO|FIXME|HACK)\b[:\s-]*(.{0,120})/i);
-      if (m) todos.push({ file: f, line: i + 1, kind: m[1].toUpperCase(), text: m[2].trim() });
+      if (m) {
+        const text = m[2].trim().split(/\\n|\*\/|-->/)[0].trim();
+        todos.push({ file: f, line: i + 1, kind: m[1].toUpperCase(), text });
+      }
     });
     if (todos.length >= 20) break;
   }
