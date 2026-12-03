@@ -38,3 +38,35 @@ test("generates ONBOARDING.md with key sections", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("handles monorepos and ignores secrets/artifacts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "repo-context-mono-"));
+  try {
+    await mkdir(join(dir, "frontend", ".vercel"), { recursive: true });
+    await mkdir(join(dir, "backend"), { recursive: true });
+
+    await writeFile(join(dir, "README.md"), "# Monorepo\n\nA monorepo with a Next.js frontend and FastAPI backend.\n");
+    await writeFile(join(dir, "frontend", "package.json"), JSON.stringify({
+      name: "frontend",
+      scripts: { dev: "next dev", build: "next build" }
+    }, null, 2));
+    await writeFile(join(dir, "frontend", ".env"), "SECRET=value\n");
+    await writeFile(join(dir, "frontend", ".vercel", "README.txt"), "> Why do I have a folder named \".vercel\" in my project?\n");
+    await writeFile(join(dir, "backend", "requirements.txt"), "fastapi\n");
+    await writeFile(join(dir, "backend", "app.db"), "not a real db\n");
+
+    const out = join(dir, "ONBOARDING.md");
+    await generateOnboarding({ dir, out, maxDepth: 3, maxFiles: 1000 });
+    const md = await readFile(out, "utf8");
+
+    assert.match(md, /A monorepo with a Next\.js frontend and FastAPI backend\./);
+    assert.match(md, /cd frontend && npm install/);
+    assert.match(md, /pip install -r backend\/requirements\.txt/);
+    assert.doesNotMatch(md, /Why do I have a folder/);
+    assert.doesNotMatch(md, /frontend\/\.env/);
+    assert.doesNotMatch(md, /\.vercel/);
+    assert.doesNotMatch(md, /app\.db/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

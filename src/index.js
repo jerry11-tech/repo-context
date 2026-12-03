@@ -4,9 +4,18 @@ import { basename, join, relative, resolve } from "node:path";
 const IGNORE_DIRS = new Set([
   ".git", "node_modules", ".next", "dist", "build", "out", "coverage", ".turbo",
   ".cache", ".venv", "venv", "__pycache__", ".pytest_cache", ".idea", ".vscode",
-  "target", "obj"
+  ".vercel", "target", "obj"
 ]);
 const IGNORE_FILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"]);
+const IGNORE_FILE_PATTERNS = [
+  /^\.env(?:\.|$)/i,
+  /\.(?:db|sqlite|sqlite3|pptx?|docx?|xlsx?|pdf|zip|tar|gz|png|jpe?g|gif|ico|woff2?|ttf|eot|mp4|mov)$/i
+];
+function isIgnoredFile(name) {
+  if (name === ".env.example") return false;
+  if (IGNORE_FILES.has(name)) return true;
+  return IGNORE_FILE_PATTERNS.some(re => re.test(name));
+}
 const KEY_FILES = [
   "README.md", "README", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod", "pom.xml", "build.gradle",
   "Dockerfile", "docker-compose.yml", "compose.yml", "Makefile", ".env.example", "tsconfig.json", "next.config.js", "next.config.mjs",
@@ -39,7 +48,7 @@ async function scanRepo(root, maxDepth, maxFiles) {
         dirs++;
         if (depth < maxDepth) await walk(full, depth + 1);
       } else if (ent.isFile()) {
-        if (IGNORE_FILES.has(ent.name)) continue;
+        if (isIgnoredFile(ent.name)) continue;
         files.push(rel);
       }
     }
@@ -53,12 +62,19 @@ async function collectSignals(root, files) {
   const has = (...names) => names.some(n => lower.has(n.toLowerCase()) || files.some(f => f.endsWith("/" + n) || f === n));
   const keyFiles = files.filter(f => KEY_FILES.includes(basename(f)) || KEY_FILES.includes(f)).slice(0, 30);
   const manifests = {};
+  const manifestPaths = {};
   for (const name of ["package.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "pom.xml"]) {
-    const f = files.find(x => basename(x) === name);
-    if (!f) continue;
-    try { manifests[name] = await readFile(join(root, f), "utf8"); } catch {}
+    const matches = files.filter(x => basename(x) === name)
+      .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+    if (!matches.length) continue;
+    manifestPaths[name] = matches;
+    try { manifests[name] = await readFile(join(root, matches[0]), "utf8"); } catch {}
   }
-  const readmePath = files.find(f => /^readme(\.|$)/i.test(basename(f)));
+  const requirementPaths = files.filter(f => /^requirements.*\.txt$/i.test(basename(f)))
+    .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+  const readmePath = files.find(f => !f.includes("/") && /^readme(\.|$)/i.test(f))
+    || files.find(f => /^readme\.md$/i.test(basename(f)))
+    || files.find(f => /^readme(\.|$)/i.test(basename(f)));
   let readme = "";
   if (readmePath) try { readme = await readFile(join(root, readmePath), "utf8"); } catch {}
 
@@ -79,10 +95,11 @@ async function collectSignals(root, files) {
   }
 
   const languages = detectLanguages(files);
-  const setup = detectSetup({ has, manifests });
+  const setup = detectSetup({ has, manifests, manifestPaths, requirementPaths });
   const flows = detectFlows({ has, files, manifests });
   const architecture = buildArchitecture(files, 3);
-  const description = extractDescription(readme, manifests["package.json"]);
+  const rootPkgPath = (manifestPaths["package.json"] || []).find(p => !p.includes("/"));
+  const description = extractDescription(readme, rootPkgPath ? manifests["package.json"] : "");
   return { keyFiles, manifests, readmePath, todos: todos.slice(0, 15), languages, setup, flows, architecture, description };
 }
 
@@ -99,20 +116,29 @@ function detectLanguages(files) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([lang, count]) => ({ lang, count }));
 }
 
-function detectSetup({ has, manifests }) {
+function detectSetup({ has, manifests, manifestPaths, requirementPaths = [] }) {
   const steps = [];
   if (manifests["package.json"]) {
     let pkg = {};
     try { pkg = JSON.parse(manifests["package.json"]); } catch {}
+    const pkgPath = (manifestPaths["package.json"] || ["package.json"])[0];
+    const pkgDir = pkgPath.includes("/") ? pkgPath.slice(0, pkgPath.lastIndexOf("/")) : "";
+    const prefix = pkgDir ? `cd ${pkgDir} && ` : "";
     const pm = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : has("bun.lockb") ? "bun" : "npm";
-    steps.push(`Install dependencies: \`${pm} install\``);
+    steps.push(`Install dependencies: \`${prefix}${pm} install\``);
     const scripts = pkg.scripts || {};
-    for (const s of ["dev", "start", "build", "test", "lint"]) if (scripts[s]) steps.push(`Run ${s}: \`${pm === "npm" ? "npm run" : pm} ${s}\``);
+    for (const s of ["dev", "start", "build", "test", "lint"]) if (scripts[s]) steps.push(`Run ${s}: \`${prefix}${pm === "npm" ? "npm run" : pm} ${s}\``);
   }
-  if (manifests["pyproject.toml"] || manifests["requirements.txt"] || has("requirements.txt")) {
+  const pyprojectPaths = manifestPaths["pyproject.toml"] || [];
+  const reqPaths = requirementPaths.length ? requirementPaths : (manifestPaths["requirements.txt"] || []);
+  if (pyprojectPaths.length || reqPaths.length || has("requirements.txt")) {
     steps.push("Create a virtual environment and install Python dependencies.");
-    if (manifests["requirements.txt"] || has("requirements.txt")) steps.push("Install deps: `pip install -r requirements.txt`");
-    if (has("pytest.ini") || has("pyproject.toml")) steps.push("Run tests: `pytest`");
+    for (const p of reqPaths.slice(0, 3)) steps.push(`Install deps: \`pip install -r ${p}\``);
+    for (const p of pyprojectPaths.slice(0, 1)) {
+      const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".";
+      steps.push(`Install deps: \`pip install -e ${dir}\``);
+    }
+    if (has("pytest.ini") || pyprojectPaths.length) steps.push("Run tests: \`pytest\`");
   }
   if (manifests["go.mod"]) { steps.push("Install Go deps: `go mod download`"); steps.push("Run tests: `go test ./...`"); }
   if (manifests["Cargo.toml"]) { steps.push("Build: `cargo build`"); steps.push("Run tests: `cargo test`"); }
@@ -171,7 +197,10 @@ function extractDescription(readme, pkgJson) {
   const lines = readme.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   for (const l of lines) {
     if (l.startsWith("#")) continue;
+    if (l.startsWith(">") || l.startsWith("```") || l.startsWith("~~~") || l.startsWith("|") || l.startsWith("<")) continue;
+    if (l.startsWith("---") || l.startsWith("===")) continue;
     if (l.startsWith("![") || l.startsWith("[![")) continue;
+    if (/^\[[^\]]+\]\([^)]+\)$/.test(l)) continue;
     if (l.length > 20) return l.slice(0, 220);
   }
   return "No project description detected. Add a short summary to README.md.";

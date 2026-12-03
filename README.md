@@ -74,7 +74,8 @@ npm test
 
 - **Heuristic, not magical.** It infers setup and flows from common patterns; always review the output.
 - **Fast local scan.** No API calls, no code execution from target repos.
-- **Safe defaults.** Skips common generated/vendor directories.
+- **Monorepo-aware.** Setup commands run from the directory that owns each manifest.
+- **Safe defaults.** Skips common generated/vendor directories, env files, and binary artifacts.
 
 ## License
 

@@ -1,6 +1,6 @@
 {
   "name": "@jerry11-tech/repo-context",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Generate ONBOARDING.md for any repository: architecture map, setup steps, key flows, and good first tasks.",
   "type": "module",
   "bin": {
