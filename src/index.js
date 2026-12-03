@@ -9,6 +9,10 @@ const IGNORE_DIRS = new Set([
 const IGNORE_FILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"]);
 const IGNORE_FILE_PATTERNS = [
   /^\.env(?:\.|$)/i,
+  /^(?:credentials|secrets?|service[-_]?account)\.(?:json|ya?ml|toml)$/i,
+  /^(?:id_rsa|id_dsa|id_ecdsa|id_ed25519)(?:\.pub)?$/i,
+  /\.(?:pem|key|p12|pfx|jks|keystore)$/i,
+  /^\.(?:npmrc|pypirc|netrc|git-credentials)$/i,
   /\.(?:db|sqlite|sqlite3|pptx?|docx?|xlsx?|pdf|zip|tar|gz|png|jpe?g|gif|ico|woff2?|ttf|eot|mp4|mov)$/i
 ];
 function isIgnoredFile(name) {
@@ -194,14 +198,22 @@ function buildArchitecture(files, maxDepth) {
 function extractDescription(readme, pkgJson) {
   if (pkgJson) { try { const p = JSON.parse(pkgJson); if (p.description) return p.description; } catch {} }
   if (!readme) return "No project description detected. Add a short summary to README.md.";
-  const lines = readme.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  for (const l of lines) {
-    if (l.startsWith("#")) continue;
-    if (l.startsWith(">") || l.startsWith("```") || l.startsWith("~~~") || l.startsWith("|") || l.startsWith("<")) continue;
-    if (l.startsWith("---") || l.startsWith("===")) continue;
-    if (l.startsWith("![") || l.startsWith("[![")) continue;
-    if (/^\[[^\]]+\]\([^)]+\)$/.test(l)) continue;
-    if (l.length > 20) return l.slice(0, 220);
+  const blocks = readme.split(/\r?\n\s*\r?\n/);
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    const first = lines[0];
+    if (first.startsWith("#")) continue;
+    if (first.startsWith(">") || first.startsWith("```") || first.startsWith("~~~") || first.startsWith("|") || first.startsWith("<")) continue;
+    if (first.startsWith("---") || first.startsWith("===")) continue;
+    if (first.startsWith("![") || first.startsWith("[![")) continue;
+    if (/^\[[^\]]+\]\([^)]+\)$/.test(first)) continue;
+    if (/^[-*+]\s/.test(first) || /^\d+\.\s/.test(first)) continue;
+    const text = lines.join(" ").replace(/\s+/g, " ").trim();
+    if (text.length <= 20) continue;
+    const sentenceEnd = text.search(/[.!?](?:\s|$)/);
+    if (sentenceEnd >= 20 && sentenceEnd < 260) return text.slice(0, sentenceEnd + 1);
+    return text.slice(0, 260).trim();
   }
   return "No project description detected. Add a short summary to README.md.";
 }

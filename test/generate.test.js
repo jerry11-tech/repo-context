@@ -70,3 +70,30 @@ test("handles monorepos and ignores secrets/artifacts", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("joins wrapped README paragraphs and skips credential files", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "repo-context-readme-"));
+  try {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await mkdir(join(dir, "data"), { recursive: true });
+
+    await writeFile(join(dir, "README.md"), "# Wrapped\n\nA local-first agent with a web\ndashboard and a Telegram bot.\n\nMore details.\n");
+    await writeFile(join(dir, "src", "index.js"), "export const x = 1;\n");
+    await writeFile(join(dir, "data", "credentials.json"), "{\"token\":\"secret\"}\n");
+    await writeFile(join(dir, "id_rsa"), "private\n");
+    await writeFile(join(dir, ".npmrc"), "//registry.npmjs.org/:_authToken=secret\n");
+    await writeFile(join(dir, ".env.example"), "API_KEY=\n");
+
+    const out = join(dir, "ONBOARDING.md");
+    await generateOnboarding({ dir, out, maxDepth: 3, maxFiles: 1000 });
+    const md = await readFile(out, "utf8");
+
+    assert.match(md, /A local-first agent with a web dashboard and a Telegram bot\./);
+    assert.doesNotMatch(md, /credentials\.json/);
+    assert.doesNotMatch(md, /id_rsa/);
+    assert.doesNotMatch(md, /\.npmrc/);
+    assert.match(md, /\.env\.example/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
